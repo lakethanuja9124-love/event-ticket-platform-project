@@ -1,0 +1,20 @@
+import {z} from 'zod';
+import Event from '../models/Event.js';
+import Booking from '../models/Booking.js';
+import {asyncHandler} from '../utils/asyncHandler.js';
+const eventInput=z.object({title:z.string().min(4).max(120),description:z.string().min(20).max(5000),category:z.enum(['Technology','Music','Business','Education','Sports','Arts','Other']),venue:z.string().min(2),city:z.string().min(2),startAt:z.coerce.date(),endAt:z.coerce.date(),image:z.string().optional().or(z.literal('')),price:z.coerce.number().min(0),capacity:z.coerce.number().int().min(1),status:z.enum(['published','draft','cancelled']).optional(),tags:z.array(z.string()).optional()});
+export const listEvents=asyncHandler(async(req,res)=>{
+ const {q,category,city,sort='soon',page='1',limit='12'}=req.query;
+ const filter={status:'published',startAt:{$gte:new Date()}};
+ if(category)filter.category=category;if(city)filter.city=new RegExp(city,'i');if(q)filter.$text={$search:q};
+ const sortMap={soon:{startAt:1},latest:{createdAt:-1},price_low:{price:1},price_high:{price:-1}};
+ const p=Math.max(1,Number(page)),l=Math.min(40,Math.max(1,Number(limit)));
+ const [events,total]=await Promise.all([Event.find(filter).populate('organizer','name').sort(sortMap[sort]||sortMap.soon).skip((p-1)*l).limit(l),Event.countDocuments(filter)]);
+ res.json({events,pagination:{page:p,limit:l,total,pages:Math.ceil(total/l)}});
+});
+export const getEvent=asyncHandler(async(req,res)=>{const event=await Event.findOne({_id:req.params.id,status:'published',startAt:{$gte:new Date()}}).populate('organizer','name');if(!event)return res.status(404).json({message:'Event not found'});res.json({event});});
+export const createEvent=asyncHandler(async(req,res)=>{const data=eventInput.parse(req.body);if(data.endAt<=data.startAt)return res.status(400).json({message:'End time must be after start time'});const event=await Event.create({...data,organizer:req.user._id});res.status(201).json({event});});
+export const updateEvent=asyncHandler(async(req,res)=>{const event=await Event.findById(req.params.id);if(!event)return res.status(404).json({message:'Event not found'});if(String(event.organizer)!==String(req.user._id)&&req.user.role!=='admin')return res.status(403).json({message:'Not your event'});const data=eventInput.partial().parse(req.body);const startAt=data.startAt??event.startAt,endAt=data.endAt??event.endAt,capacity=data.capacity??event.capacity;if(endAt<=startAt)return res.status(400).json({message:'End time must be after start time'});if(capacity<event.booked)return res.status(400).json({message:`Capacity cannot be lower than the ${event.booked} tickets already booked`});Object.assign(event,data);await event.save();res.json({event});});
+export const deleteEvent=asyncHandler(async(req,res)=>{const event=await Event.findById(req.params.id);if(!event)return res.status(404).json({message:'Event not found'});if(String(event.organizer)!==String(req.user._id)&&req.user.role!=='admin')return res.status(403).json({message:'Not your event'});if(event.booked>0)return res.status(400).json({message:'Events with bookings cannot be deleted. Cancel the event instead.'});await event.deleteOne();res.json({message:'Event deleted'});});
+export const myEvents=asyncHandler(async(req,res)=>{const events=await Event.find({organizer:req.user._id}).sort({createdAt:-1});res.json({events});});
+export const eventStats=asyncHandler(async(req,res)=>{const ids=await Event.find({organizer:req.user._id}).distinct('_id');const [events,bookings]=await Promise.all([Event.countDocuments({organizer:req.user._id}),Booking.find({event:{$in:ids},status:'confirmed'})]);res.json({stats:{events,bookings:bookings.length,revenue:bookings.reduce((s,b)=>s+b.total,0),tickets:bookings.reduce((s,b)=>s+b.quantity,0)}});});

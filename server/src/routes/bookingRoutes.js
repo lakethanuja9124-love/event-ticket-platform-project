@@ -1,0 +1,2 @@
+import {Router} from 'express';import {createBooking,myBookings,getBooking,cancelBooking,checkIn} from '../controllers/bookingController.js';import {protect,allowRoles} from '../middleware/auth.js';
+const r=Router();r.use(protect);r.get('/mine',myBookings);r.post('/:eventId',createBooking);r.get('/ticket/:code',getBooking);r.patch('/ticket/:code/cancel',cancelBooking);r.patch('/ticket/:code/checkin',allowRoles('organizer','admin'),checkIn);export default r;
